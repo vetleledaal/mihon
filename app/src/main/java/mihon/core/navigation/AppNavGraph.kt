@@ -25,6 +25,7 @@ import eu.kanade.presentation.more.settings.screen.debug.DebugInfoScreen
 import eu.kanade.presentation.more.settings.screen.debug.WorkerInfoScreen
 import eu.kanade.tachiyomi.ui.browse.extension.ExtensionFilterScreen
 import eu.kanade.tachiyomi.ui.browse.extension.details.ExtensionDetailsScreen
+import eu.kanade.tachiyomi.ui.browse.extension.details.ExternalSourceDetailsScreen
 import eu.kanade.tachiyomi.ui.browse.extension.details.SourcePreferencesScreen
 import eu.kanade.tachiyomi.ui.browse.migration.manga.MigrateMangaScreen
 import eu.kanade.tachiyomi.ui.browse.migration.search.MigrateSearchScreen
@@ -95,6 +96,9 @@ fun EntryProviderScope<NavKey>.appEntries() {
     }
     entry<ExtensionDetailsRoute> { route ->
         ExtensionDetailsScreen(route.pkgName)
+    }
+    entry<ExternalSourceDetailsRoute> { route ->
+        ExternalSourceDetailsScreen(route.key, route.sourceId)
     }
     entry<ExtensionFilterRoute> {
         ExtensionFilterScreen()

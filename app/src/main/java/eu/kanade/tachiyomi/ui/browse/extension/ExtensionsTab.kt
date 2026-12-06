@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import eu.kanade.presentation.browse.ExtensionScreen
+import eu.kanade.presentation.browse.ExternalSourceRemoveDialog
 import eu.kanade.presentation.browse.PrivateExtensionUninstallDialog
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.TabContent
@@ -17,6 +18,7 @@ import eu.kanade.tachiyomi.util.system.isPackageInstalled
 import mihon.core.navigation.ExtensionDetailsRoute
 import mihon.core.navigation.ExtensionFilterRoute
 import mihon.core.navigation.ExtensionStoresRoute
+import mihon.core.navigation.ExternalSourceDetailsRoute
 import mihon.core.navigation.LocalNavigator
 import mihon.core.navigation.WebViewRoute
 import tachiyomi.i18n.MR
@@ -31,6 +33,7 @@ fun extensionsTab(
 
     val updatesCount by extensionsViewModel.updatesCount.collectAsStateWithLifecycle()
     var privateExtensionToUninstall by remember { mutableStateOf<Extension.Installed?>(null) }
+    var externalSourceToRemove by remember { mutableStateOf<ExternalSourceItem?>(null) }
 
     return TabContent(
         titleRes = MR.strings.label_extensions,
@@ -88,6 +91,29 @@ fun extensionsTab(
                 onUninstallExtension = { extensionsViewModel.uninstallExtension(it) },
                 onUpdateExtension = extensionsViewModel::updateExtension,
                 onRefresh = extensionsViewModel::findAvailableExtensions,
+                onInstallExternalSource = extensionsViewModel::installExternalSource,
+                onOpenExternalWebView = { item ->
+                    item.homeUrl?.trim()?.takeIf { homeUrl ->
+                        homeUrl.startsWith("http://", ignoreCase = true) ||
+                            homeUrl.startsWith("https://", ignoreCase = true)
+                    }?.let { homeUrl ->
+                        navigator.push(
+                            WebViewRoute(
+                                url = homeUrl,
+                                initialTitle = item.name,
+                                sourceId = item.sourceId,
+                            ),
+                        )
+                    }
+                },
+                onOpenExternalSettings = { item ->
+                    navigator.push(ExternalSourceDetailsRoute(item.key, item.sourceId))
+                },
+                onLongClickExternalSource = { item ->
+                    if (item.isInstalled) {
+                        externalSourceToRemove = item
+                    }
+                },
             )
 
             privateExtensionToUninstall?.let { extension ->
@@ -98,6 +124,19 @@ fun extensionsTab(
                     },
                     onDismissRequest = {
                         privateExtensionToUninstall = null
+                    },
+                )
+            }
+
+            externalSourceToRemove?.let { item ->
+                ExternalSourceRemoveDialog(
+                    item = item,
+                    onConfirm = {
+                        extensionsViewModel.uninstallExternalSource(item)
+                        externalSourceToRemove = null
+                    },
+                    onDismissRequest = {
+                        externalSourceToRemove = null
                     },
                 )
             }

@@ -27,7 +27,8 @@ fun BaseSourceItem(
     action: @Composable RowScope.(Source) -> Unit = {},
     content: @Composable RowScope.(Source, String?) -> Unit = defaultContent,
 ) {
-    val sourceLangString = LocaleHelper.getSourceDisplayName(source.lang, LocalContext.current).takeIf {
+    val context = LocalContext.current
+    val sourceLangString = LocaleHelper.getSourceDisplayName(source.lang, context).takeIf {
         showLanguageInContent
     }
     BaseBrowseItem(

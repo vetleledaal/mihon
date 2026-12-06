@@ -7,6 +7,7 @@ import dev.zacsweers.metro.ContributesBinding
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.extension.model.Extension
+import eu.kanade.tachiyomi.source.ecosystem.SourceRepositoryEcosystemRegistry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -36,6 +37,7 @@ class ExtensionStoreRepositoryImpl(
     @AppCoroutineScope scope: CoroutineScope,
     private val service: ExtensionStoreService,
     private val database: Database,
+    private val ecosystemRegistry: SourceRepositoryEcosystemRegistry,
 ) : ExtensionStoreRepository {
 
     private val stores = database.extension_storeQueries.getAll(::extensionStoreMapper)
@@ -54,6 +56,30 @@ class ExtensionStoreRepositoryImpl(
         )
 
     override suspend fun insert(indexUrl: String): Result<Unit> {
+        val resolvedEcosystem = ecosystemRegistry.resolve(indexUrl)
+        val discovered = ecosystemRegistry.discover(indexUrl)
+        if (discovered != null) {
+            upsert(
+                ExtensionStore(
+                    indexUrl = discovered.canonicalUrl,
+                    name = discovered.name,
+                    badgeLabel = discovered.badgeLabel,
+                    signingKey = "",
+                    contact = ExtensionStore.Contact(discovered.repositoryPageUrl ?: discovered.canonicalUrl, null),
+                    isLegacy = false,
+                    extensionListUrl = null,
+                    iconUrl = discovered.repositoryIconUrl,
+                ),
+            )
+            return Result.success(Unit)
+        }
+        if (resolvedEcosystem != null) {
+            val failure = IllegalStateException("The repository URL was recognized, but discovery failed")
+            logcat(LogPriority.ERROR, failure) {
+                "Ecosystem repository discovery failed: $indexUrl"
+            }
+            return Result.failure(failure)
+        }
         return service.fetch(indexUrl).mapCatching { upsert(it) }
     }
 
@@ -74,14 +100,31 @@ class ExtensionStoreRepositoryImpl(
     override suspend fun refreshAll() {
         try {
             val refreshed = stores.first().mapNotNull { store ->
-                service.fetch(store.indexUrl)
-                    .onFailure {
-                        logcat(LogPriority.ERROR, it) {
-                            "Failed to refresh extension store '${store.name} (${store.indexUrl})'"
+                val discovered = ecosystemRegistry.discover(store.indexUrl)
+                if (discovered != null) {
+                    val discoveredStore = ExtensionStore(
+                        indexUrl = discovered.canonicalUrl,
+                        name = discovered.name,
+                        badgeLabel = discovered.badgeLabel,
+                        signingKey = "",
+                        contact = ExtensionStore.Contact(discovered.repositoryPageUrl ?: discovered.canonicalUrl, null),
+                        isLegacy = false,
+                        extensionListUrl = null,
+                        iconUrl = discovered.repositoryIconUrl,
+                    )
+                    store.indexUrl to discoveredStore
+                } else if (ecosystemRegistry.resolve(store.indexUrl) != null) {
+                    store.indexUrl to store
+                } else {
+                    service.fetch(store.indexUrl)
+                        .onFailure {
+                            logcat(LogPriority.ERROR, it) {
+                                "Failed to refresh extension store '${store.name} (${store.indexUrl})'"
+                            }
                         }
-                    }
-                    .getOrNull()
-                    ?.let { store.indexUrl to it }
+                        .getOrNull()
+                        ?.let { store.indexUrl to it }
+                }
             }
             database.transaction {
                 refreshed.forEach { (indexUrl, store) ->
@@ -116,15 +159,20 @@ class ExtensionStoreRepositoryImpl(
     override suspend fun fetchExtensions(): List<Extension.Available> {
         return try {
             supervisorScope {
-                database.extension_storeQueries.getAll(::extensionStoreMapper).awaitAsList().map { store ->
-                    async {
-                        service.getExtensions(store).onFailure {
-                            this@ExtensionStoreRepositoryImpl.logcat(LogPriority.ERROR, it) {
-                                "Failed to fetch extensions for store '${store.name} (${store.indexUrl})'"
+                database.extension_storeQueries.getAll(::extensionStoreMapper).awaitAsList()
+                    .filter {
+                        ecosystemRegistry.resolve(it.indexUrl) == null &&
+                            ecosystemRegistry.discover(it.indexUrl) == null
+                    }
+                    .map { store ->
+                        async {
+                            service.getExtensions(store).onFailure {
+                                this@ExtensionStoreRepositoryImpl.logcat(LogPriority.ERROR, it) {
+                                    "Failed to fetch extensions for store '${store.name} (${store.indexUrl})'"
+                                }
                             }
                         }
                     }
-                }
                     .awaitAll()
                     .flatMap { it.getOrDefault(emptyList()) }
             }

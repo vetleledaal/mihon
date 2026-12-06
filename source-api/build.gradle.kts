@@ -20,8 +20,13 @@ dependencies {
     implementation(libs.injekt)
     implementation(libs.rxJava)
     implementation(libs.jsoup)
+    api(libs.kotatsu.parsers)
 
     implementation(libs.androidx.preference)
+
+    testImplementation(libs.junit.jupiter)
+    testImplementation(libs.kotest.assertions)
+    testRuntimeOnly(libs.junit.platform.launcher)
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.runtime)

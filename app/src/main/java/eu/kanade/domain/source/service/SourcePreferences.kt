@@ -34,7 +34,15 @@ class SourcePreferences(
 
     val disabledSources: Preference<Set<String>> = preferenceStore.getStringSet("hidden_catalogues", emptySet())
 
+    val enabledExternalSources: Preference<Set<String>> =
+        preferenceStore.getStringSet("enabled_external_sources", emptySet())
+
     val incognitoExtensions: Preference<Set<String>> = preferenceStore.getStringSet("incognito_extensions", emptySet())
+
+    val incognitoExternalSources: Preference<Set<String>> = preferenceStore.getStringSet(
+        "incognito_external_sources",
+        emptySet(),
+    )
 
     val pinnedSources: Preference<Set<String>> = preferenceStore.getStringSet("pinned_catalogues", emptySet())
 

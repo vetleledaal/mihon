@@ -21,16 +21,23 @@ class GetLanguagesWithSources(
             preferences.disabledSources.changes(),
             repository.getSources(),
         ) { enabledLanguage, disabledSource, sources ->
-            val sortedSources = sources.sortedWith(
+            val uniqueSources = sources.distinctBy { it.id }
+            val sortedSources = uniqueSources.sortedWith(
                 compareBy<Source> { it.id.toString() in disabledSource }
                     .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name },
             )
 
-            sortedSources
-                .groupBy { it.lang }
-                .toSortedMap(
-                    compareBy<String> { it !in enabledLanguage }.then(LocaleHelper.comparator),
-                )
+            val groupedSources = sortedSources
+                .groupBy { LocaleHelper.normalizeExternalLanguage(it.lang) ?: it.lang }
+                .toMutableMap()
+            if ("all" in enabledLanguage) {
+                groupedSources["all"] = sortedSources
+            }
+
+            groupedSources.toSortedMap(
+                compareBy<String> { !LocaleHelper.isLanguageEnabled(it, enabledLanguage) }
+                    .then(LocaleHelper.comparator),
+            )
         }
     }
 }

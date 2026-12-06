@@ -233,7 +233,16 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
                 add(MangaCoverFetcher.MangaCoverFactory(callFactoryLazy, coverCache, sourceManager))
                 add(MangaCoverFetcher.MangaFactory(callFactoryLazy, coverCache, sourceManager))
                 add(ExtensionIconFetcher.ExtensionFactory(context))
-                add(ExtensionIconFetcher.SourceFactory(context, extensionManager))
+                add(
+                    ExtensionIconFetcher.SourceFactory(
+                        context,
+                        extensionManager,
+                        lazy {
+                            sourceManager
+                        },
+                        callFactoryLazy,
+                    ),
+                )
                 // Keyer
                 add(MangaCoverKeyer(coverCache))
                 add(MangaKeyer(coverCache))

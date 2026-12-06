@@ -66,6 +66,8 @@ class SourcesViewModel(
         val map = TreeMap<String, MutableList<Source>> { d1, d2 ->
             // Sources without a lang defined will be placed at the end
             when {
+                d1 == "all" && d2 != "all" -> -1
+                d2 == "all" && d1 != "all" -> 1
                 d1 == LAST_USED_KEY && d2 != LAST_USED_KEY -> -1
                 d2 == LAST_USED_KEY && d1 != LAST_USED_KEY -> 1
                 d1 == PINNED_KEY && d2 != PINNED_KEY -> -1

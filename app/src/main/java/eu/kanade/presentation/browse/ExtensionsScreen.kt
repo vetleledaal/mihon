@@ -1,6 +1,7 @@
 package eu.kanade.presentation.browse
 
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -35,10 +36,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import coil3.compose.AsyncImage
 import dev.icerock.moko.resources.StringResource
 import eu.kanade.presentation.browse.components.BaseBrowseItem
 import eu.kanade.presentation.browse.components.ExtensionIcon
@@ -46,15 +49,20 @@ import eu.kanade.presentation.browse.components.ExtensionPill
 import eu.kanade.presentation.browse.components.label
 import eu.kanade.presentation.components.WarningBanner
 import eu.kanade.presentation.util.rememberRequestPackageInstallsPermissionState
+import eu.kanade.tachiyomi.R
+import eu.kanade.tachiyomi.data.coil.InstalledSourceIcon
 import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.extension.model.InstallStep
+import eu.kanade.tachiyomi.source.ecosystem.DiscoveredSourceContentWarning
 import eu.kanade.tachiyomi.ui.browse.extension.ExtensionUiModel
 import eu.kanade.tachiyomi.ui.browse.extension.ExtensionsViewModel
+import eu.kanade.tachiyomi.ui.browse.extension.ExternalSourceItem
 import eu.kanade.tachiyomi.util.system.LocaleHelper
 import eu.kanade.tachiyomi.util.system.copyToClipboard
 import eu.kanade.tachiyomi.util.system.launchRequestPackageInstallsPermission
 import mihon.core.navigation.ExtensionStoresRoute
 import mihon.core.navigation.LocalNavigator
+import mihon.domain.extension.model.ContentWarning
 import mihon.domain.extension.model.ExtensionStore
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.rounded.Close
@@ -92,6 +100,10 @@ fun ExtensionScreen(
     onOpenExtension: (Extension.Loaded) -> Unit,
     onClickUpdateAll: () -> Unit,
     onRefresh: () -> Unit,
+    onInstallExternalSource: (ExternalSourceItem) -> Unit,
+    onOpenExternalWebView: (ExternalSourceItem) -> Unit,
+    onOpenExternalSettings: (ExternalSourceItem) -> Unit,
+    onLongClickExternalSource: (ExternalSourceItem) -> Unit,
 ) {
     val navigator = LocalNavigator.current
 
@@ -133,6 +145,10 @@ fun ExtensionScreen(
                     onTrustExtension = onTrustExtension,
                     onOpenExtension = onOpenExtension,
                     onClickUpdateAll = onClickUpdateAll,
+                    onInstallExternalSource = onInstallExternalSource,
+                    onOpenExternalWebView = onOpenExternalWebView,
+                    onOpenExternalSettings = onOpenExternalSettings,
+                    onLongClickExternalSource = onLongClickExternalSource,
                 )
             }
         }
@@ -152,6 +168,10 @@ private fun ExtensionContent(
     onTrustExtension: (Extension.NotLoaded) -> Unit,
     onOpenExtension: (Extension.Loaded) -> Unit,
     onClickUpdateAll: () -> Unit,
+    onInstallExternalSource: (ExternalSourceItem) -> Unit,
+    onOpenExternalWebView: (ExternalSourceItem) -> Unit,
+    onOpenExternalSettings: (ExternalSourceItem) -> Unit,
+    onLongClickExternalSource: (ExternalSourceItem) -> Unit,
 ) {
     val context = LocalContext.current
     var notLoadedState by remember { mutableStateOf<Extension.NotLoaded?>(null) }
@@ -171,7 +191,38 @@ private fun ExtensionContent(
             }
         }
 
-        state.items.forEach { (header, items) ->
+        val resourceHeaders = state.items.keys
+            .filterIsInstance<ExtensionUiModel.Header.Resource>()
+            .toMutableList()
+        val externalInstalledHeader = ExtensionUiModel.Header.Resource(MR.strings.ext_installed)
+        val hasExternalInstalled = externalInstalledHeader in state.externalSourceItemGroups
+        if (hasExternalInstalled && externalInstalledHeader !in resourceHeaders) {
+            val notLoadedIndex = resourceHeaders.indexOf(
+                ExtensionUiModel.Header.Resource(MR.strings.ext_not_loaded),
+            )
+            val updatesIndex = resourceHeaders.indexOf(
+                ExtensionUiModel.Header.Resource(MR.strings.ext_updates_pending),
+            )
+            val insertIndex = when {
+                notLoadedIndex >= 0 -> notLoadedIndex + 1
+                updatesIndex >= 0 -> updatesIndex + 1
+                else -> 0
+            }
+            resourceHeaders.add(insertIndex, externalInstalledHeader)
+        }
+
+        val languageHeaders = (
+            state.items.keys.filterIsInstance<ExtensionUiModel.Header.Text>() +
+                state.externalSourceItemGroups.keys.filterIsInstance<ExtensionUiModel.Header.Text>()
+            )
+            .distinctBy { it.lang }
+            .sortedWith(
+                Comparator { left, right ->
+                    LocaleHelper.comparator(left.lang, right.lang)
+                },
+            )
+
+        (resourceHeaders + languageHeaders).forEach { header ->
             item(
                 contentType = "header",
                 key = header.key,
@@ -199,63 +250,80 @@ private fun ExtensionContent(
                             action = action,
                         )
                     }
-                    is ExtensionUiModel.Header.Text -> {
-                        ExtensionHeader(
-                            text = header.text,
-                            modifier = Modifier.animateItem(),
-                        )
-                    }
+                    is ExtensionUiModel.Header.Text -> ExtensionHeader(
+                        text = header.text,
+                        modifier = Modifier.animateItem(),
+                    )
                 }
             }
 
-            items(
-                items = items,
-                contentType = { "item" },
-                key = { it.key },
-            ) { item ->
-                ExtensionItem(
-                    modifier = Modifier.animateItem(),
-                    item = item,
-                    onClickItem = {
-                        when (it) {
-                            is Extension.Available -> onInstallExtension(it)
-                            is Extension.Loaded -> onOpenExtension(it)
-                            is Extension.NotLoaded -> {
-                                notLoadedState = it
-                            }
-                        }
-                    },
-                    onLongClickItem = onLongClickItem,
-                    onClickItemSecondaryAction = {
-                        when (it) {
-                            is Extension.Available -> onOpenWebView(it)
-                            is Extension.Loaded -> onOpenExtension(it)
-                            is Extension.NotLoaded -> {
-                                notLoadedState = it
-                            }
-                        }
-                    },
-                    onClickItemCancel = onClickItemCancel,
-                    onClickItemAction = {
-                        when (it) {
-                            is Extension.Available -> onInstallExtension(it)
-                            is Extension.Loaded -> {
-                                if (it.hasUpdate) {
-                                    onUpdateExtension(it)
-                                } else {
-                                    onOpenExtension(it)
-                                }
-                            }
-                            is Extension.NotLoaded -> {
-                                if (it.hasUpdate) {
-                                    onUpdateExtension(it)
-                                } else {
-                                    notLoadedState = it
-                                }
-                            }
-                        }
-                    },
+            val nativeItems = state.items[header].orEmpty()
+            val externalItems = state.externalSourceItemGroups[header].orEmpty()
+            val mergedRows = (
+                nativeItems.map(ExtensionSectionRow::Native) +
+                    externalItems.map(ExtensionSectionRow::External)
                 )
+                .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+
+            mergedRows.forEach { row ->
+                item(
+                    key = row.key,
+                    contentType = {
+                        when (row) {
+                            is ExtensionSectionRow.Native -> "item"
+                            is ExtensionSectionRow.External -> "external-source-item"
+                        }
+                    },
+                ) {
+                    when (row) {
+                        is ExtensionSectionRow.Native -> ExtensionItem(
+                            modifier = Modifier.animateItem(),
+                            item = row.item,
+                            onClickItem = {
+                                when (it) {
+                                    is Extension.Available -> onInstallExtension(it)
+                                    is Extension.Loaded -> onOpenExtension(it)
+                                    is Extension.NotLoaded -> notLoadedState = it
+                                }
+                            },
+                            onLongClickItem = onLongClickItem,
+                            onClickItemSecondaryAction = {
+                                when (it) {
+                                    is Extension.Available -> onOpenWebView(it)
+                                    is Extension.Loaded -> onOpenExtension(it)
+                                    is Extension.NotLoaded -> notLoadedState = it
+                                }
+                            },
+                            onClickItemCancel = onClickItemCancel,
+                            onClickItemAction = {
+                                when (it) {
+                                    is Extension.Available -> onInstallExtension(it)
+                                    is Extension.Loaded -> {
+                                        if (it.hasUpdate) {
+                                            onUpdateExtension(it)
+                                        } else {
+                                            onOpenExtension(it)
+                                        }
+                                    }
+                                    is Extension.NotLoaded -> {
+                                        if (it.hasUpdate) {
+                                            onUpdateExtension(it)
+                                        } else {
+                                            notLoadedState = it
+                                        }
+                                    }
+                                }
+                            },
+                        )
+                        is ExtensionSectionRow.External -> ExternalSourceItemRow(
+                            item = row.item,
+                            onInstall = onInstallExternalSource,
+                            onOpenWebView = onOpenExternalWebView,
+                            onOpenSettings = onOpenExternalSettings,
+                            onLongClick = onLongClickExternalSource,
+                        )
+                    }
+                }
             }
         }
     }
@@ -283,6 +351,137 @@ private fun ExtensionContent(
                 onDismissRequest = dismiss,
             )
         }
+    }
+}
+
+private sealed interface ExtensionSectionRow {
+    val key: String
+    val name: String
+
+    data class Native(val item: ExtensionUiModel.Item) : ExtensionSectionRow {
+        override val key: String get() = item.key
+        override val name: String get() = item.extension.name
+    }
+
+    data class External(val item: ExternalSourceItem) : ExtensionSectionRow {
+        override val key: String get() = item.key
+        override val name: String get() = item.name
+    }
+}
+
+private fun DiscoveredSourceContentWarning.toContentWarning(): ContentWarning = when (this) {
+    DiscoveredSourceContentWarning.SAFE -> ContentWarning.SAFE
+    DiscoveredSourceContentWarning.MIXED -> ContentWarning.MIXED
+    DiscoveredSourceContentWarning.NSFW -> ContentWarning.NSFW
+}
+
+@Composable
+private fun ExternalSourceItemRow(
+    item: ExternalSourceItem,
+    onInstall: (ExternalSourceItem) -> Unit,
+    onOpenWebView: (ExternalSourceItem) -> Unit,
+    onOpenSettings: (ExternalSourceItem) -> Unit,
+    onLongClick: (ExternalSourceItem) -> Unit,
+) {
+    val context = LocalContext.current
+    val defaultIcon = painterResource(R.mipmap.ic_default_source)
+    val usableHomeUrl = item.homeUrl
+        ?.trim()
+        ?.takeIf { url ->
+            url.startsWith("http://", ignoreCase = true) ||
+                url.startsWith("https://", ignoreCase = true)
+        }
+
+    BaseBrowseItem(
+        modifier = Modifier.fillMaxWidth(),
+        onClickItem = {
+            if (item.isInstalled) {
+                onOpenSettings(item)
+            } else {
+                onInstall(item)
+            }
+        },
+        onLongClickItem = {
+            if (item.isInstalled) {
+                onLongClick(item)
+            }
+        },
+        icon = {
+            val iconModel = item.iconUrl ?: InstalledSourceIcon(item.sourceId, item.host)
+            var showPlaceholder by remember(iconModel) { mutableStateOf(true) }
+            Box(
+                modifier = Modifier.size(48.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                AsyncImage(
+                    model = iconModel,
+                    contentDescription = null,
+                    placeholder = defaultIcon.takeIf { showPlaceholder },
+                    error = defaultIcon.takeIf { showPlaceholder },
+                    onLoading = { showPlaceholder = true },
+                    onSuccess = { showPlaceholder = false },
+                    onError = { showPlaceholder = true },
+                    modifier = Modifier.matchParentSize(),
+                )
+            }
+        },
+        action = {
+            Row(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small)) {
+                if (!item.isInstalled && usableHomeUrl != null) {
+                    IconButton(onClick = { onOpenWebView(item) }) {
+                        Icon(
+                            imageVector = MaterialSymbols.Rounded.Public,
+                            contentDescription = stringResource(MR.strings.action_open_in_web_view),
+                        )
+                    }
+                }
+                IconButton(onClick = {
+                    if (item.isInstalled) {
+                        onOpenSettings(item)
+                    } else {
+                        onInstall(item)
+                    }
+                }) {
+                    Icon(
+                        imageVector = if (item.isInstalled) {
+                            MaterialSymbols.Rounded.Settings
+                        } else {
+                            MaterialSymbols.Rounded.Download
+                        },
+                        contentDescription = if (item.isInstalled) {
+                            stringResource(MR.strings.action_settings)
+                        } else {
+                            stringResource(MR.strings.ext_install)
+                        },
+                    )
+                }
+            }
+        },
+    ) {
+        ExtensionRowContent(
+            name = item.name,
+            storeName = item.storeName,
+            modifier = Modifier.weight(1f),
+            metadata = {
+                val facts = listOfNotNull(
+                    if (item.isInstalled) {
+                        item.lang
+                            .takeIf { it.isNotEmpty() }
+                            ?.let(LocaleHelper::normalizeExternalLanguage)
+                            ?.let { LocaleHelper.getSourceDisplayName(it, context) }
+                    } else {
+                        null
+                    },
+                    item.version?.takeIf { it.isNotEmpty() },
+                )
+                ExtensionRowMetadata(
+                    facts = facts,
+                    notable = item.contentWarning.toContentWarning().label?.let { label ->
+                        listOf(label.title to label.color)
+                    }.orEmpty(),
+                )
+            },
+        )
     }
 }
 
@@ -335,19 +534,36 @@ private fun ExtensionItemContent(
     store: ExtensionStore?,
     modifier: Modifier = Modifier,
 ) {
+    ExtensionRowContent(
+        name = extension.name,
+        storeName = store?.name,
+        modifier = modifier,
+        metadata = {
+            ExtensionItemMetadata(extension = extension, installStep = installStep)
+        },
+    )
+}
+
+@Composable
+private fun ExtensionRowContent(
+    name: String,
+    storeName: String?,
+    modifier: Modifier = Modifier,
+    metadata: @Composable () -> Unit,
+) {
     Column(
         modifier = modifier.padding(start = MaterialTheme.padding.medium),
     ) {
         Text(
-            text = extension.name,
+            text = name,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.bodyMedium,
         )
 
-        if (store != null) {
+        if (storeName != null) {
             Text(
-                text = store.name,
+                text = storeName,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodySmall,
@@ -355,7 +571,7 @@ private fun ExtensionItemContent(
             )
         }
 
-        ExtensionItemMetadata(extension = extension, installStep = installStep)
+        metadata()
     }
 }
 
@@ -387,6 +603,31 @@ private fun ExtensionItemIcon(
                 .matchParentSize()
                 .padding(padding),
         )
+    }
+}
+
+@Composable
+private fun ExtensionRowMetadata(
+    facts: List<String>,
+    notable: List<Pair<StringResource, Color>> = emptyList(),
+) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.extraSmall),
+        verticalArrangement = Arrangement.spacedBy(MaterialTheme.padding.extraSmall / 2),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (facts.isNotEmpty()) {
+            Text(
+                text = facts.joinToString(" \u2022 "),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        notable.forEach { (label, color) ->
+            ExtensionPill(text = stringResource(label), color = color)
+        }
     }
 }
 
@@ -611,6 +852,29 @@ private fun ExtensionNotLoadedDialog(
         dismissButton = {
             TextButton(onClick = onClickUninstall) {
                 Text(text = stringResource(MR.strings.ext_uninstall))
+            }
+        },
+        onDismissRequest = onDismissRequest,
+    )
+}
+
+@Composable
+fun ExternalSourceRemoveDialog(
+    item: ExternalSourceItem,
+    onConfirm: () -> Unit,
+    onDismissRequest: () -> Unit,
+) {
+    AlertDialog(
+        title = { Text(text = stringResource(MR.strings.ext_confirm_uninstall)) },
+        text = { Text(text = item.name) },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text(text = stringResource(MR.strings.ext_uninstall))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismissRequest) {
+                Text(text = stringResource(MR.strings.action_cancel))
             }
         },
         onDismissRequest = onDismissRequest,

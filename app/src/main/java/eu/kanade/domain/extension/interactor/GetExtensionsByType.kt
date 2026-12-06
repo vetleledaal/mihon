@@ -5,6 +5,7 @@ import eu.kanade.domain.extension.model.Extensions
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.extension.model.Extension
+import eu.kanade.tachiyomi.util.system.LocaleHelper
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 
@@ -37,7 +38,7 @@ class GetExtensionsByType(
                         extension.contentWarning in enabledContentWarnings
                 }
                 .flatMap { ext ->
-                    ext.sources.filter { it.lang in enabledLanguages }
+                    ext.sources.filter { LocaleHelper.isLanguageEnabled(it.lang, enabledLanguages) }
                         .map {
                             ext.copy(
                                 name = it.name,

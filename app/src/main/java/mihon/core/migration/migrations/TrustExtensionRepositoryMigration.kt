@@ -23,10 +23,7 @@ class TrustExtensionRepositoryMigration(
     override suspend fun invoke(migrationContext: MigrationContext): Boolean = withContext(Dispatchers.IO) {
         for ((index, source) in sourcePreferences.extensionRepos.get().withIndex()) {
             try {
-                repository.insertFromPreference(
-                    indexUrl = source.removeSuffix("/index.min.json").removeSuffix("/index.json") + "/repo.json",
-                    name = "Repo #${index + 1}",
-                )
+                repository.insert(source).getOrThrow()
             } catch (e: Exception) {
                 logcat(LogPriority.ERROR, e) { "Error Migrating Extension Repo with baseUrl: $source" }
             }

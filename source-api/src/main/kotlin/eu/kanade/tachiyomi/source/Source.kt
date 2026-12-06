@@ -26,6 +26,9 @@ interface Source {
     val lang: String
         get() = ""
 
+    val hasSettings: Boolean
+        get() = false
+
     /**
      * Whether the source has support for latest updates.
      */

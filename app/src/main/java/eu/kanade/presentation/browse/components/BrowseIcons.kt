@@ -6,6 +6,10 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -52,11 +56,15 @@ fun SourceIcon(
         }
         else -> {
             val defaultIcon = painterResource(R.mipmap.ic_default_source)
+            var showPlaceholder by remember(source.id) { mutableStateOf(true) }
             AsyncImage(
                 model = InstalledSourceIcon(source.id),
                 contentDescription = null,
-                placeholder = defaultIcon,
-                error = defaultIcon,
+                placeholder = defaultIcon.takeIf { showPlaceholder },
+                error = defaultIcon.takeIf { showPlaceholder },
+                onLoading = { showPlaceholder = true },
+                onSuccess = { showPlaceholder = false },
+                onError = { showPlaceholder = true },
                 modifier = modifier.then(defaultModifier),
             )
         }
@@ -82,11 +90,15 @@ fun ExtensionIcon(
         }
         is Extension.Loaded -> {
             val defaultIcon = painterResource(R.mipmap.ic_default_source)
+            var showPlaceholder by remember(extension.pkgName, extension.versionCode) { mutableStateOf(true) }
             AsyncImage(
                 model = InstalledExtensionIcon(extension.pkgName, extension.versionCode, density),
                 contentDescription = null,
-                placeholder = defaultIcon,
-                error = defaultIcon,
+                placeholder = defaultIcon.takeIf { showPlaceholder },
+                error = defaultIcon.takeIf { showPlaceholder },
+                onLoading = { showPlaceholder = true },
+                onSuccess = { showPlaceholder = false },
+                onError = { showPlaceholder = true },
                 modifier = modifier,
             )
         }

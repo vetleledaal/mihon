@@ -16,6 +16,8 @@ import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.extension.model.InstallStep
+import eu.kanade.tachiyomi.source.ecosystem.DiscoveredSourceContentWarning
+import eu.kanade.tachiyomi.source.ecosystem.SourceRepositoryEcosystemRegistry
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.util.system.LocaleHelper
 import kotlinx.coroutines.Dispatchers
@@ -36,9 +38,31 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import mihon.domain.extension.repository.ExtensionStoreRepository
 import tachiyomi.i18n.MR
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+
+@Immutable
+data class ExternalSourceItem(
+    val key: String,
+    val sourceId: Long,
+    val name: String,
+    val lang: String,
+    val badgeLabel: String,
+    val storeName: String? = null,
+    val version: String? = null,
+    val iconUrl: String? = null,
+    val repositoryIconUrl: String? = null,
+    val repositoryPageUrl: String? = null,
+    val host: String? = null,
+    val homeUrl: String? = null,
+    val contentWarning: DiscoveredSourceContentWarning,
+    val isInstalled: Boolean,
+)
+
+typealias ItemGroups = Map<ExtensionUiModel.Header, List<ExtensionUiModel.Item>>
+typealias ExternalSourceItemGroups = Map<ExtensionUiModel.Header, List<ExternalSourceItem>>
 
 @Inject
 @ViewModelKey
@@ -49,6 +73,8 @@ class ExtensionsViewModel(
     private val extensionManager: ExtensionManager,
     private val getExtensions: GetExtensionsByType,
     private val context: Context,
+    private val ecosystemRegistry: SourceRepositoryEcosystemRegistry,
+    private val extensionStoreRepository: ExtensionStoreRepository,
 ) : ViewModel() {
 
     private val currentDownloads = MutableStateFlow<Map<String, InstallStep>>(hashMapOf())
@@ -60,6 +86,98 @@ class ExtensionsViewModel(
     // Public so the tab badge can observe it without subscribing to the whole state.
     val updatesCount = preferences.extensionUpdatesCount.changes()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5.seconds), 0)
+
+    val externalSourceItems: StateFlow<List<ExternalSourceItem>> = combine(
+        searchQuery,
+        extensionStoreRepository.getAllAsFlow(),
+        preferences.enabledExternalSources.changes(),
+    ) { query, stores, enabledKeys ->
+        Triple(query, stores, enabledKeys)
+    }.combine(preferences.enabledLanguages.changes()) { externalInputs, enabledLanguages ->
+        externalInputs to enabledLanguages
+    }.map { (externalInputs, enabledLanguages) ->
+        val (query, stores, enabledKeys) = externalInputs
+        val discoveredItems = linkedMapOf<String, ExternalSourceItem>()
+        ecosystemRegistry.discoverAll(stores.map { it.indexUrl }).forEach { repository ->
+            val createdSources = ecosystemRegistry.createSources(repository)
+            val createdSourceIds = createdSources.mapTo(mutableSetOf()) { it.id }
+            repository.items.forEach { item ->
+                if (item.sourceId !in createdSourceIds) return@forEach
+                val key = ecosystemRegistry.itemKey(repository, item)?.takeIf { it.isNotBlank() }
+                    ?: return@forEach
+                discoveredItems.putIfAbsent(
+                    key,
+                    ExternalSourceItem(
+                        key = key,
+                        sourceId = item.sourceId,
+                        name = item.name,
+                        lang = item.lang,
+                        badgeLabel = repository.badgeLabel,
+                        storeName = repository.name,
+                        version = repository.version,
+                        iconUrl = item.iconUrl,
+                        repositoryIconUrl = repository.repositoryIconUrl,
+                        repositoryPageUrl = repository.repositoryPageUrl,
+                        host = item.host,
+                        homeUrl = item.homeUrl,
+                        contentWarning = item.contentWarning,
+                        isInstalled = key in enabledKeys,
+                    ),
+                )
+            }
+        }
+        val filteredItems = discoveredItems.values
+            .toList()
+            .filter { item ->
+                LocaleHelper.isLanguageEnabled(item.lang, enabledLanguages)
+            }
+            .filter { item ->
+                query.isNullOrBlank() ||
+                    item.name.contains(query, ignoreCase = true) ||
+                    item.badgeLabel.contains(query, ignoreCase = true) ||
+                    item.storeName?.contains(query, ignoreCase = true) == true ||
+                    item.version?.contains(query, ignoreCase = true) == true
+            }
+        val nameComparator = compareBy<ExternalSourceItem, String>(String.CASE_INSENSITIVE_ORDER) { it.name }
+        val sortedItems = filteredItems
+            .filter { it.isInstalled }
+            .sortedWith(nameComparator) +
+            filteredItems
+                .filterNot { it.isInstalled }
+                .groupBy { LocaleHelper.normalizeExternalLanguage(it.lang) ?: it.lang }
+                .toSortedMap(LocaleHelper.comparator)
+                .flatMap { (_, items) -> items.sortedWith(nameComparator) }
+        sortedItems
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5.seconds), emptyList())
+
+    val externalSourceItemGroups: StateFlow<ExternalSourceItemGroups> = externalSourceItems
+        .map { items ->
+            buildMap {
+                val installedItems = items.filter { it.isInstalled }
+                if (installedItems.isNotEmpty()) {
+                    put(ExtensionUiModel.Header.Resource(MR.strings.ext_installed), installedItems)
+                }
+
+                val availableItems = items
+                    .filterNot { it.isInstalled }
+                    .groupBy { LocaleHelper.normalizeExternalLanguage(it.lang) ?: it.lang }
+                    .toSortedMap(LocaleHelper.comparator)
+                availableItems.forEach { (lang, languageItems) ->
+                    put(
+                        ExtensionUiModel.Header.Text(
+                            lang,
+                            LocaleHelper.getSourceDisplayName(lang, context),
+                        ),
+                        languageItems.sortedWith(
+                            compareBy<ExternalSourceItem, String>(String.CASE_INSENSITIVE_ORDER) { it.name },
+                        ),
+                    )
+                }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5.seconds), emptyMap())
 
     private val isRefreshing = MutableStateFlow(false)
 
@@ -123,8 +241,11 @@ class ExtensionsViewModel(
             installer = installer,
             searchQuery = searchQuery,
         )
-    }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5.seconds), State())
+    }.combine(externalSourceItems) { state, sourceItems: List<ExternalSourceItem> ->
+        state.copy(externalSourceItems = sourceItems)
+    }.combine(externalSourceItemGroups) { state, sourceGroups: ExternalSourceItemGroups ->
+        state.copy(externalSourceItemGroups = sourceGroups)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5.seconds), State())
 
     init {
 
@@ -211,6 +332,28 @@ class ExtensionsViewModel(
         extensionManager.uninstallExtension(extension)
     }
 
+    fun installExternalSource(item: ExternalSourceItem) {
+        preferences.enabledExternalSources.set(preferences.enabledExternalSources.get() + item.key)
+    }
+
+    fun uninstallExternalSource(item: ExternalSourceItem) {
+        preferences.enabledExternalSources.set(preferences.enabledExternalSources.get() - item.key)
+    }
+
+    fun isExternalSourceIncognito(key: String): Flow<Boolean> {
+        return preferences.incognitoExternalSources.changes().map { key in it }
+    }
+
+    fun toggleExternalSourceIncognito(key: String, enable: Boolean) {
+        preferences.incognitoExternalSources.set(
+            if (enable) {
+                preferences.incognitoExternalSources.get() + key
+            } else {
+                preferences.incognitoExternalSources.get() - key
+            },
+        )
+    }
+
     fun findAvailableExtensions() {
         viewModelScope.launch(Dispatchers.IO) {
             isRefreshing.update { true }
@@ -236,12 +379,12 @@ class ExtensionsViewModel(
         val updates: Int = 0,
         val installer: BasePreferences.ExtensionInstaller? = null,
         val searchQuery: String? = null,
+        val externalSourceItems: List<ExternalSourceItem> = emptyList(),
+        val externalSourceItemGroups: ExternalSourceItemGroups = emptyMap(),
     ) {
-        val isEmpty = items.isEmpty()
+        val isEmpty = items.isEmpty() && externalSourceItems.isEmpty()
     }
 }
-
-typealias ItemGroups = Map<ExtensionUiModel.Header, List<ExtensionUiModel.Item>>
 
 object ExtensionUiModel {
     sealed interface Header {

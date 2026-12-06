@@ -13,6 +13,30 @@ import java.util.Locale
 object LocaleHelper {
 
     /**
+     * Normalizes an external source locale to the language used for filtering and grouping.
+     */
+    fun normalizeExternalLanguage(lang: String?): String? {
+        if (lang.isNullOrBlank() || lang == "all" || lang == "other") return lang
+
+        val normalizedTag = lang.replace('_', '-')
+        val language = Locale.forLanguageTag(normalizedTag).language
+        return if (language.equals("en", ignoreCase = true)) {
+            "en"
+        } else {
+            lang
+        }
+    }
+
+    fun isLanguageEnabled(lang: String?, enabledLanguages: Iterable<String>): Boolean {
+        if (enabledLanguages.contains("all")) return true
+
+        val normalizedLang = normalizeExternalLanguage(lang) ?: return false
+        return enabledLanguages.any { enabledLang ->
+            normalizeExternalLanguage(enabledLang) == normalizedLang
+        }
+    }
+
+    /**
      * Sorts by display name, except keeps the "all" (displayed as "Multi") locale at the top.
      */
     val comparator = { a: String, b: String ->

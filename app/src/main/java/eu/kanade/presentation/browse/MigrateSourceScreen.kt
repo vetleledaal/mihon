@@ -164,14 +164,14 @@ private fun MigrateSourceItem(
                 Badge(text = "$count")
             }
         },
-        content = { _, sourceLangString ->
+        content = { displaySource, sourceLangString ->
             Column(
                 modifier = Modifier
                     .padding(horizontal = MaterialTheme.padding.medium)
                     .weight(1f),
             ) {
                 Text(
-                    text = source.name.ifBlank { source.id.toString() },
+                    text = displaySource.name.ifBlank { displaySource.id.toString() },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodyMedium,
@@ -189,7 +189,7 @@ private fun MigrateSourceItem(
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
-                    if (source.isStub) {
+                    if (displaySource.isStub) {
                         Text(
                             modifier = Modifier.secondaryItemAlpha(),
                             text = stringResource(MR.strings.not_installed),
